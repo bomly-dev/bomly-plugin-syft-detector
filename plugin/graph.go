@@ -15,6 +15,7 @@ import (
 	syftpkg "github.com/anchore/syft/syft/pkg"
 	syftsbom "github.com/anchore/syft/syft/sbom"
 
+	"github.com/bomly-dev/bomly-sdk/detectorkit"
 	"github.com/bomly-dev/bomly-sdk/model"
 )
 
@@ -42,10 +43,17 @@ func graphFromSyftSBOM(s *syftsbom.SBOM) (*model.Graph, error) {
 				// this graph can say anything about.
 				continue
 			}
-			if err := depsGraph.AddNode(node); err != nil {
+			// Syft reports one package per file it catalogued, so a package
+			// found at several sites -- pip vendors several Windows launchers
+			// carrying one set of version resources -- arrives as several
+			// Syft packages that mint one identity. They fold into one node
+			// with every location attributed, by the SDK's rule rather than
+			// one decided here.
+			survivor, err := detectorkit.EnsureNode(depsGraph, node)
+			if err != nil {
 				return nil, fmt.Errorf("add syft package %q: %w", node.NodeID(), err)
 			}
-			nodeIDBySyftID[string(pkg.ID())] = node.NodeID()
+			nodeIDBySyftID[string(pkg.ID())] = survivor.NodeID()
 		}
 	}
 
@@ -63,6 +71,11 @@ func graphFromSyftSBOM(s *syftsbom.SBOM) (*model.Graph, error) {
 		if !okDep || !okParent {
 			// One end was skipped for want of identity, so the edge has
 			// nothing to connect.
+			continue
+		}
+		if parentID == dependencyID {
+			// Both Syft packages folded into one node; a package does not
+			// depend on itself.
 			continue
 		}
 
